@@ -2,7 +2,6 @@ node_modules/
 package-lock.json
 .env
 .env.local
-serviceAccountKey.json
 firebase-adminsdk-*.json
 logs/
 *.log
