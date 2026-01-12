@@ -5,7 +5,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 require('dotenv').config();
-const { db, logger } = require("./firebase-config.js");
+const { db, logger, admin } = require('./firebase-config');
 
 const logsDir = path.join(__dirname, 'logs');
 if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir);
@@ -27,7 +27,7 @@ let gameTimer = null;
 let esp32Connection = null;
 const connectedClients = new Set();
 
-// WebSocket connection handler
+// ==================== WebSocket Handlers ====================
 wss.on('connection', (ws, req) => {
   const clientIP = req.socket.remoteAddress;
   logger.info(`New WebSocket connection from ${clientIP}`);
@@ -83,12 +83,22 @@ async function handleScoreUpdate(message) {
   const actualPoints = points || POINTS_PER_BASKET;
 
   try {
-    const playerRef = db.ref(`games/${activeGame.id}/players/${playerId}`);
-    const snapshot = await playerRef.once('value');
-    const currentScore = (snapshot.val()?.score) || 0;
+    const gameRef = db.collection('games').doc(activeGame.id);
+    const gameDoc = await gameRef.get();
+    
+    if (!gameDoc.exists) {
+      logger.error('Game not found');
+      return;
+    }
+
+    const gameData = gameDoc.data();
+    const currentScore = gameData.players[playerId]?.score || 0;
     const newScore = currentScore + actualPoints;
 
-    await playerRef.update({ score: newScore, lastUpdate: Date.now() });
+    await gameRef.update({
+      [`players.${playerId}.score`]: newScore,
+      [`players.${playerId}.lastUpdate`]: admin.firestore.FieldValue.serverTimestamp()
+    });
 
     broadcastToClients({
       type: 'score_updated',
@@ -111,13 +121,15 @@ function broadcastToClients(data) {
   });
 }
 
-// REST API Routes
+// ==================== REST API Routes ====================
 app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
+    database: 'Firestore',
     esp32Connected: !!esp32Connection,
     activeGame: activeGame?.id || null,
-    clients: connectedClients.size
+    clients: connectedClients.size,
+    uptime: process.uptime()
   });
 });
 
@@ -135,25 +147,37 @@ app.post('/api/games/start', async (req, res) => {
 
     const gameId = `game_${Date.now()}`;
     
-    await db.ref(`games/${gameId}`).set({
+    const gameData = {
       players: {
-        player1: { name: player1Name, score: 0 },
-        player2: { name: player2Name, score: 0 }
+        player1: { 
+          name: player1Name.trim(), 
+          score: 0,
+          lastUpdate: admin.firestore.FieldValue.serverTimestamp()
+        },
+        player2: { 
+          name: player2Name.trim(), 
+          score: 0,
+          lastUpdate: admin.firestore.FieldValue.serverTimestamp()
+        }
       },
       status: 'active',
-      startTime: Date.now(),
+      startTime: admin.firestore.FieldValue.serverTimestamp(),
       timeRemaining: GAME_DURATION / 1000,
-      createdAt: new Date().toISOString()
-    });
+      gameDuration: GAME_DURATION,
+      pointsPerBasket: POINTS_PER_BASKET,
+      createdAt: admin.firestore.FieldValue.serverTimestamp()
+    };
+
+    await db.collection('games').doc(gameId).set(gameData);
 
     activeGame = {
       id: gameId,
-      player1Name,
-      player2Name,
+      player1Name: player1Name.trim(),
+      player2Name: player2Name.trim(),
       startTime: Date.now()
     };
 
-    startGameTimer(gameId, player1Name, player2Name);
+    startGameTimer(gameId, player1Name.trim(), player2Name.trim());
 
     logger.info(`Game started: ${gameId}`);
     broadcastToClients({ type: 'game_started', game: activeGame });
@@ -166,29 +190,58 @@ app.post('/api/games/start', async (req, res) => {
 });
 
 app.get('/api/games/active', async (req, res) => {
-  if (!activeGame) {
-    return res.status(404).json({ message: 'No active game' });
-  }
+  try {
+    if (!activeGame) {
+      return res.status(404).json({ message: 'No active game' });
+    }
 
-  const snapshot = await db.ref(`games/${activeGame.id}`).once('value');
-  res.json({ gameId: activeGame.id, ...snapshot.val() });
+    const gameDoc = await db.collection('games').doc(activeGame.id).get();
+    
+    if (!gameDoc.exists) {
+      return res.status(404).json({ message: 'Game not found' });
+    }
+
+    res.json({ 
+      gameId: activeGame.id, 
+      ...gameDoc.data(),
+      esp32Connected: !!esp32Connection
+    });
+  } catch (error) {
+    logger.error(`Error fetching game: ${error.message}`);
+    res.status(500).json({ error: error.message });
+  }
 });
 
 app.get('/api/leaderboard', async (req, res) => {
-  const snapshot = await db.ref('leaderboard').orderByChild('timestamp').limitToLast(50).once('value');
-  const data = snapshot.val();
-  
-  const leaderboard = data ? Object.values(data).reverse() : [];
-  res.json({ leaderboard });
+  try {
+    const snapshot = await db.collection('leaderboard')
+      .orderBy('timestamp', 'desc')
+      .limit(50)
+      .get();
+    
+    const leaderboard = [];
+    snapshot.forEach(doc => {
+      leaderboard.push({ id: doc.id, ...doc.data() });
+    });
+
+    res.json({ leaderboard });
+  } catch (error) {
+    logger.error(`Leaderboard error: ${error.message}`);
+    res.status(500).json({ error: error.message });
+  }
 });
 
+// ==================== Game Timer ====================
 function startGameTimer(gameId, p1Name, p2Name) {
   let timeRemaining = GAME_DURATION / 1000;
 
   gameTimer = setInterval(async () => {
     timeRemaining--;
 
-    await db.ref(`games/${gameId}`).update({ timeRemaining });
+    await db.collection('games').doc(gameId).update({
+      timeRemaining
+    });
+
     broadcastToClients({ type: 'time_update', timeRemaining, gameId });
 
     if (timeRemaining <= 0) {
@@ -200,17 +253,20 @@ function startGameTimer(gameId, p1Name, p2Name) {
 
 async function endGame(gameId, p1Name, p2Name) {
   try {
-    const snapshot = await db.ref(`games/${gameId}`).once('value');
-    const gameData = snapshot.val();
+    const gameDoc = await db.collection('games').doc(gameId).get();
+    const gameData = gameDoc.data();
 
     const p1Score = gameData.players.player1.score;
     const p2Score = gameData.players.player2.score;
     const winner = p1Score > p2Score ? p1Name : p2Name;
     const winningScore = Math.max(p1Score, p2Score);
 
-    await db.ref(`games/${gameId}`).update({ status: 'completed', endTime: Date.now() });
+    await db.collection('games').doc(gameId).update({
+      status: 'completed',
+      endTime: admin.firestore.FieldValue.serverTimestamp()
+    });
 
-    await db.ref('leaderboard').push({
+    await db.collection('leaderboard').add({
       gameId,
       player1Name: p1Name,
       player2Name: p2Name,
@@ -218,7 +274,7 @@ async function endGame(gameId, p1Name, p2Name) {
       winningScore,
       player1Score: p1Score,
       player2Score: p2Score,
-      timestamp: Date.now()
+      timestamp: admin.firestore.FieldValue.serverTimestamp()
     });
 
     broadcastToClients({
@@ -237,8 +293,9 @@ async function endGame(gameId, p1Name, p2Name) {
   }
 }
 
+// ==================== Server Startup ====================
 server.listen(PORT, HOST, () => {
-  console.log('\n🎮 Basketball Scorer Backend');
+  console.log('\n🎮 Basketball Scorer Backend (Firestore)');
   console.log(`📡 WebSocket: ws://${HOST === '0.0.0.0' ? '192.168.1.67' : HOST}:${PORT}`);
   console.log(`🔗 HTTP: http://${HOST === '0.0.0.0' ? '192.168.1.67' : HOST}:${PORT}`);
   console.log(`⏱️  Game Duration: ${GAME_DURATION / 1000}s\n`);

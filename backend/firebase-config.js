@@ -3,6 +3,7 @@ const path = require('path');
 const winston = require('winston');
 require('dotenv').config();
 
+// Logger setup
 const logger = winston.createLogger({
   level: process.env.LOG_LEVEL || 'info',
   format: winston.format.combine(
@@ -22,6 +23,7 @@ const logger = winston.createLogger({
   ]
 });
 
+// Initialize Firebase Admin SDK
 const serviceAccountPath = path.join(__dirname, 'serviceAccountKey.json');
 
 try {
@@ -29,16 +31,25 @@ try {
   
   admin.initializeApp({
     credential: admin.credential.cert(serviceAccount),
-    databaseURL: process.env.FIREBASE_DATABASE_URL
+    projectId: process.env.FIREBASE_PROJECT_ID
   });
 
   logger.info('✓ Firebase Admin SDK initialized');
+  logger.info(`Project ID: ${process.env.FIREBASE_PROJECT_ID}`);
+  logger.info('✓ Using Firestore Database');
 } catch (error) {
   logger.error('✗ Firebase initialization error:', error.message);
   console.error('\n⚠️  MAKE SURE: serviceAccountKey.json is in backend folder!\n');
   process.exit(1);
 }
 
-const db = admin.database();
+// Initialize Firestore
+const db = admin.firestore();
+
+// Firestore settings
+db.settings({
+  ignoreUndefinedProperties: true,
+  timestampsInSnapshots: true
+});
 
 module.exports = { admin, db, logger };

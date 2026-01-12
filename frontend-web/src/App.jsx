@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { database } from './firebaseConfig';
-import { ref, onValue } from 'firebase/database';
+import { db } from './firebaseConfig';
+import { collection, query, orderBy, limit, onSnapshot, where } from 'firebase/firestore';
 import AdminPanel from './components/AdminPanel';
 import GameDisplay from './components/GameDisplay';
 import Leaderboard from './components/Leaderboard';
@@ -12,43 +12,54 @@ function App() {
   const [esp32Status, setEsp32Status] = useState('disconnected');
   const [view, setView] = useState('admin');
 
+  // Listen to active games
   useEffect(() => {
-    const gamesRef = ref(database, 'games');
-    const unsub = onValue(gamesRef, (snapshot) => {
-      if (!snapshot.exists()) {
-        setActiveGame(null);
-        return;
-      }
-      const games = snapshot.val();
-      const ids = Object.keys(games);
-      const lastId = ids[ids.length - 1];
-      const lastGame = games[lastId];
-      
-      if (lastGame.status === 'active') {
-        setActiveGame({ id: lastId, ...lastGame });
-        setView('game');
-      } else if (activeGame && activeGame.id === lastId) {
-        setActiveGame(null);
-        setView('leaderboard');
-      }
-    });
-    return () => unsub();
-  }, [activeGame]);
+    const q = query(
+      collection(db, 'games'),
+      where('status', '==', 'active'),
+      orderBy('startTime', 'desc'),
+      limit(1)
+    );
 
-  useEffect(() => {
-    const lbRef = ref(database, 'leaderboard');
-    const unsub = onValue(lbRef, (snapshot) => {
-      if (!snapshot.exists()) {
-        setLeaderboard([]);
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      if (snapshot.empty) {
+        setActiveGame(null);
         return;
       }
-      const data = snapshot.val();
-      const entries = Object.values(data).sort((a, b) => b.timestamp - a.timestamp);
-      setLeaderboard(entries);
+
+      const gameDoc = snapshot.docs[0];
+      const gameData = gameDoc.data();
+      
+      setActiveGame({
+        id: gameDoc.id,
+        ...gameData
+      });
+      setView('game');
     });
-    return () => unsub();
+
+    return () => unsubscribe();
   }, []);
 
+  // Listen to leaderboard
+  useEffect(() => {
+    const q = query(
+      collection(db, 'leaderboard'),
+      orderBy('timestamp', 'desc'),
+      limit(50)
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const entries = [];
+      snapshot.forEach((doc) => {
+        entries.push({ id: doc.id, ...doc.data() });
+      });
+      setLeaderboard(entries);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // WebSocket for ESP32 and real-time updates
   useEffect(() => {
     const ws = new WebSocket('ws://192.168.1.67:3000');
 

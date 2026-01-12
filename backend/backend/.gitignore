@@ -1,0 +1,12 @@
+node_modules/
+package-lock.json
+.env
+.env.local
+serviceAccountKey.json
+firebase-adminsdk-*.json
+logs/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

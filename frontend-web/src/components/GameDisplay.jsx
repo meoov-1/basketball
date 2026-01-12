@@ -1,19 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { database } from '../firebaseConfig';
-import { ref, onValue } from 'firebase/database';
+import { db } from '../firebaseConfig';
+import { doc, onSnapshot } from 'firebase/firestore';
 import './GameDisplay.css';
 
 function GameDisplay({ game }) {
   const [state, setState] = useState(game);
 
   useEffect(() => {
-    const gameRef = ref(database, `games/${game.id}`);
-    const unsub = onValue(gameRef, (snap) => {
-      if (snap.exists()) {
-        setState(snap.val());
+    const gameRef = doc(db, 'games', game.id);
+    
+    const unsubscribe = onSnapshot(gameRef, (snapshot) => {
+      if (snapshot.exists()) {
+        setState({ id: snapshot.id, ...snapshot.data() });
       }
     });
-    return () => unsub();
+
+    return () => unsubscribe();
   }, [game.id]);
 
   const p1 = state.players?.player1;
