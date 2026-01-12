@@ -1,0 +1,86 @@
+.leaderboard h2 {
+  color: #667eea;
+  margin-bottom: 16px;
+}
+
+.empty-text {
+  font-size: 14px;
+  color: #777;
+}
+
+.leaderboard-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.leaderboard-item {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #fff;
+  border-left: 4px solid #e0e0e0;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  transition: all 0.2s;
+}
+
+.leaderboard-item:hover {
+  transform: translateX(4px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.leaderboard-item.highest {
+  border-left-color: #ffd700;
+  background: #fff9e6;
+}
+
+.lb-rank {
+  font-size: 20px;
+  font-weight: 700;
+  color: #667eea;
+  min-width: 30px;
+}
+
+.lb-main {
+  flex: 1;
+}
+
+.lb-players {
+  display: flex;
+  gap: 8px;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 4px;
+}
+
+.lb-vs {
+  color: #888;
+}
+
+.lb-scores {
+  display: flex;
+  gap: 6px;
+  font-size: 18px;
+  font-weight: 700;
+  color: #444;
+  margin-bottom: 6px;
+}
+
+.lb-footer {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #777;
+}
+
+.lb-badge {
+  margin-top: 4px;
+  font-size: 11px;
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffd700;
+  color: #a65a00;
+  font-weight: 600;
+}
